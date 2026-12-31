@@ -17,7 +17,6 @@ button.alt{background:none;color:var(--ink);border-color:var(--sky)}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .hide{display:none!important}
 #tv.big{grid-template-columns:1fr;padding:8px}#tv.big aside{display:none}#tv.big #now{font-size:20px;padding-top:6px}
-#size{position:fixed;left:14px;top:14px;z-index:3;opacity:.6}
 ol{list-style:none;padding:0}
 li{display:flex;gap:12px;align-items:center;background:var(--panel);border-radius:14px;padding:8px;margin-bottom:8px}
 li img{width:80px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
@@ -46,7 +45,7 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0}
 
 <main id="tv" class="hide">
   <div id="start"><h1>คิวไมค์</h1><p>สแกน วางลิงก์ แล้วร้องได้เลย</p><button id="go">เริ่มปาร์ตี้</button><button id="resume" class="alt hide">เล่นต่อปาร์ตี้เดิม (กรณีรีเฟรช)</button></div>
-  <button id="size">ขยาย / ย่อ</button><section id="stage"><div id="screen"><div id="player"></div></div><h2 id="now">สแกน QR เพื่อจองเพลงแรก</h2></section>
+  <section id="stage"><div id="screen"><div id="player"></div></div><h2 id="now">สแกน QR เพื่อจองเพลงแรก</h2></section>
   <aside><button id="end" class="alt">จบปาร์ตี้</button><input id="hlink" placeholder="วางลิงก์ YouTube แล้วกด Enter" aria-label="ลิงก์ YouTube"><h2>คิวต่อไป</h2><ol id="list"></ol><div id="ticket"><div id="qr"></div><b>สแกนเพื่อจองเพลง</b><div id="code"></div></div></aside>
 </main>
 
@@ -143,7 +142,6 @@ function startTV(){
   $('end').onclick=()=>{if(confirm('จบปาร์ตี้และล้างคิวทั้งหมด?'))end()};
   // จำตำแหน่งเพลงไว้ เผื่อต้องรีเฟรช
   setInterval(()=>{if(!ready||!current)return;const t=Math.floor(player.getCurrentTime()||0);if(t>0){current.at=t;save('kiw-state',{code,queue,current})}},3000);
-  $('size').onclick=()=>$('tv').classList.toggle('big');
   $('hlink').onkeydown=e=>{
     if(e.key!=='Enter')return;
     const id=videoId(e.target.value);
@@ -159,7 +157,7 @@ function startTV(){
   const begin=()=>{
     $('start').classList.add('hide');
     window.onYouTubeIframeAPIReady=()=>{player=new YT.Player('player',{
-      playerVars:{playsinline:1,rel:0,fs:0},
+      playerVars:{playsinline:1,rel:0,fs:1},
       events:{
         onReady:()=>{ready=true;if(current)player.loadVideoById(current.id,current.at||0);else next()},
         onStateChange:e=>{if(e.data===0)next()},
