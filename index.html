@@ -60,12 +60,14 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0}
   <ol id="plist"></ol>
 </main>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const room=new URLSearchParams(location.search).get('room');
-const PREFIX='kiwmic-';
+const BROKER='wss://broker.emqx.io:8084/mqtt';
+const topic=(code,kind)=>`pimverse-kiwmic/${code}/${kind}`;
+const parse=b=>{try{return JSON.parse(b.toString())}catch{return null}};
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const videoId=t=>(t.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/)||[])[1];
@@ -85,13 +87,14 @@ function startTV(){
   $('tv').classList.remove('hide');
   const saved=load('kiw-state')||{};
   const code=saved.code||Math.random().toString(36).slice(2,8);
-  let queue=saved.queue||[],current=saved.current||null,player,ready=false,conns=[];
+  let queue=saved.queue||[],current=saved.current||null,player,ready=false;
+  const net=mqtt.connect(BROKER);
   const state=()=>({queue,current});
   function sync(){
     save('kiw-state',{code,queue,current});
     render($('list'),queue,remove);
     $('now').textContent=current?`${current.name} กำลังร้อง: ${current.title}`:'สแกน QR เพื่อจองเพลงแรก';
-    conns.forEach(c=>c.open&&c.send(state()));
+    net.publish(topic(code,'state'),JSON.stringify(state()));
   }
   function remove(key){queue=queue.filter(s=>s.key!==key);sync()}
   function next(){
@@ -109,6 +112,8 @@ function startTV(){
     if(!current&&ready)next();else sync();
   }
   async function receive(m){
+    if(!m)return;
+    if(m.cmd==='hello')return sync();
     if(m.cmd==='skip')return next();
     if(m.cmd&&!ready)return;
     if(m.cmd==='pause')return player.getPlayerState()===1?player.pauseVideo():player.playVideo();
@@ -124,10 +129,9 @@ function startTV(){
     if(!id){e.target.value='';e.target.placeholder='ลิงก์ไม่ถูกต้อง ลองใหม่';return}
     receive({id,name:'เครื่องหลัก'});e.target.value='';
   };
-  const peer=new Peer(PREFIX+code);
-  peer.on('connection',c=>{conns.push(c);c.on('open',()=>c.send(state()));c.on('data',receive);c.on('close',()=>conns=conns.filter(x=>x!==c))});
-  peer.on('disconnected',()=>setTimeout(()=>peer.reconnect(),2000));
-  peer.on('error',e=>{if(e.type!=='peer-unavailable')$('now').textContent='เชื่อมต่อไม่ได้ ลองรีเฟรชหน้านี้ ('+e.type+')'});
+  net.on('connect',()=>{net.subscribe(topic(code,'cmd'));sync()});
+  net.on('message',(t,b)=>receive(parse(b)));
+  setInterval(()=>net.publish(topic(code,'state'),JSON.stringify(state())),5000);
   const url=location.href.split(/[?#]/)[0]+'?room='+code;
   new QRCode($('qr'),{text:url,width:320,height:320});
   $('code').textContent='รหัสห้อง '+code;
@@ -150,16 +154,17 @@ function startTV(){
 function startPhone(){
   $('phone').classList.remove('hide');
   $('name').value=load('kiw-name')||'';
-  let conn;const peer=new Peer();
-  const offline=()=>$('status').textContent='หลุดการเชื่อมต่อ ตรวจว่าทีวียังเปิดอยู่ แล้วรีเฟรชหน้านี้';
-  peer.on('open',()=>{
-    conn=peer.connect(PREFIX+room,{reliable:true});
-    conn.on('open',()=>$('status').textContent='เชื่อมต่อทีวีแล้ว');
-    conn.on('data',s=>{render($('plist'),s.queue);$('pnow').textContent=s.current?`ตอนนี้: ${s.current.name}`:''});
-    conn.on('close',offline);
+  const net=mqtt.connect(BROKER);
+  let seen=0;
+  const online=()=>net.connected&&Date.now()-seen<15000;
+  net.on('connect',()=>net.subscribe(topic(room,'state'),()=>net.publish(topic(room,'cmd'),'{"cmd":"hello"}')));
+  net.on('message',(t,b)=>{
+    const s=parse(b);if(!s)return;
+    seen=Date.now();$('status').textContent='เชื่อมต่อทีวีแล้ว';
+    render($('plist'),s.queue);$('pnow').textContent=s.current?`ตอนนี้: ${s.current.name}`:'';
   });
-  peer.on('error',offline);
-  const send=m=>{if(!conn?.open){$('msg').textContent='ยังไม่ได้เชื่อมต่อทีวี';return false}conn.send(m);return true};
+  setInterval(()=>{if(!online())$('status').textContent='ยังไม่พบจอหลัก ตรวจว่าเปิดหน้าคาราโอเกะค้างไว้'},15000);
+  const send=m=>{if(!online()){$('msg').textContent='ยังไม่ได้เชื่อมต่อทีวี';return false}net.publish(topic(room,'cmd'),JSON.stringify(m),{qos:1});return true};
   $('add').onclick=()=>{
     const name=$('name').value.trim(),id=videoId($('link').value);
     if(!name)return $('msg').textContent='ใส่ชื่อเล่นก่อน';
