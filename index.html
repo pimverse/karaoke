@@ -45,9 +45,9 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0}
 <body>
 
 <main id="tv" class="hide">
-  <div id="start"><h1>คิวไมค์</h1><p>สแกน วางลิงก์ แล้วร้องได้เลย</p><button id="go">เริ่มปาร์ตี้</button></div>
+  <div id="start"><h1>คิวไมค์</h1><p>สแกน วางลิงก์ แล้วร้องได้เลย</p><button id="go">เริ่มปาร์ตี้</button><button id="resume" class="alt hide">เล่นต่อปาร์ตี้เดิม (กรณีรีเฟรช)</button></div>
   <button id="size">ขยาย / ย่อ</button><section id="stage"><div id="screen"><div id="player"></div></div><h2 id="now">สแกน QR เพื่อจองเพลงแรก</h2></section>
-  <aside><input id="hlink" placeholder="วางลิงก์ YouTube แล้วกด Enter" aria-label="ลิงก์ YouTube"><h2>คิวต่อไป</h2><ol id="list"></ol><div id="ticket"><div id="qr"></div><b>สแกนเพื่อจองเพลง</b><div id="code"></div></div></aside>
+  <aside><button id="end" class="alt">จบปาร์ตี้</button><input id="hlink" placeholder="วางลิงก์ YouTube แล้วกด Enter" aria-label="ลิงก์ YouTube"><h2>คิวต่อไป</h2><ol id="list"></ol><div id="ticket"><div id="qr"></div><b>สแกนเพื่อจองเพลง</b><div id="code"></div></div></aside>
 </main>
 
 <main id="phone" class="hide">
@@ -59,6 +59,7 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0}
   <p id="msg" role="status"></p>
   <button class="alt" data-cmd="big">ขยาย / ย่อจอทีวี</button>
   <div class="row"><button class="alt" data-cmd="pause">เล่น / หยุด</button><button class="alt" data-cmd="restart">ร้องใหม่</button><button class="alt" data-cmd="skip">ข้ามเพลง</button></div>
+  <button class="alt" id="pend">จบปาร์ตี้</button>
   <h2 id="pnow"></h2>
   <ol id="plist"></ol>
 </main>
@@ -118,6 +119,8 @@ function startTV(){
   async function receive(m){
     if(!m)return;
     if(m.cmd==='hello')return sync();
+    if(m.cmd==='end')return end();
+    if(m.cmd==='remove')return remove(m.key);
     if(m.cmd==='skip')return next();
     if(m.cmd==='big')return $('tv').classList.toggle('big');
     if(m.cmd&&!ready)return;
@@ -130,7 +133,14 @@ function startTV(){
     add(song);
     try{const res=await fetch('https://noembed.com/embed?url=https://www.youtube.com/watch?v='+m.id);song.title=(await res.json()).title||song.title;sync()}catch{}
   }
-  if(current||queue.length)$('go').textContent='เล่นต่อ';
+  const stale=!!(current||queue.length),old=new Set(queue.map(s=>s.key));
+  if(stale)$('resume').classList.remove('hide');
+  function end(){
+    ready=false;net.publish(topic(code,'state'),'{"ended":true}');
+    try{localStorage.removeItem('kiw-state')}catch{}
+    setTimeout(()=>location.reload(),600);
+  }
+  $('end').onclick=()=>{if(confirm('จบปาร์ตี้และล้างคิวทั้งหมด?'))end()};
   // จำตำแหน่งเพลงไว้ เผื่อต้องรีเฟรช
   setInterval(()=>{if(!ready||!current)return;const t=Math.floor(player.getCurrentTime()||0);if(t>0){current.at=t;save('kiw-state',{code,queue,current})}},3000);
   $('size').onclick=()=>$('tv').classList.toggle('big');
@@ -146,7 +156,7 @@ function startTV(){
   const url=location.href.split(/[?#]/)[0]+'?room='+code;
   new QRCode($('qr'),{text:url,width:320,height:320});
   $('code').textContent='รหัสห้อง '+code;
-  $('go').onclick=()=>{
+  const begin=()=>{
     $('start').classList.add('hide');
     window.onYouTubeIframeAPIReady=()=>{player=new YT.Player('player',{
       playerVars:{playsinline:1,rel:0,fs:0},
@@ -157,6 +167,12 @@ function startTV(){
       }})};
     const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.append(s);
   };
+  $('resume').onclick=begin;
+  $(stale?'resume':'go').focus();
+  $('go').onclick=()=>{
+    if(stale){current=null;queue=queue.filter(s=>!old.has(s.key));sync()}
+    begin();
+  };
   sync();
 }
 
@@ -165,7 +181,7 @@ function startPhone(){
   $('phone').classList.remove('hide');
   $('name').value=load('kiw-name')||'';
   const net=mqtt.connect(BROKER);
-  let seen=0;
+  let seen=0,ended=false;
   const online=()=>net.connected&&Date.now()-seen<15000;
   let pending=null;
   const push=()=>{if(pending&&net.connected)net.publish(topic(room,'cmd'),JSON.stringify(pending))};
@@ -176,11 +192,12 @@ function startPhone(){
   net.on('connect',()=>net.subscribe(topic(room,'state'),()=>net.publish(topic(room,'cmd'),'{"cmd":"hello"}',{},push)));
   net.on('message',(t,b)=>{
     const s=parse(b);if(!s)return;
+    if(s.ended){ended=true;net.end();$('plist').replaceChildren();$('pnow').textContent='';$('status').textContent='ปาร์ตี้จบแล้ว สแกน QR ใหม่เพื่อเข้าร่วม';return}
     seen=Date.now();$('status').textContent='เชื่อมต่อทีวีแล้ว';
     if(pending&&s.done?.includes(pending.rid)){$('link').value='';finish('เข้าคิวแล้ว')}
-    render($('plist'),s.queue);$('pnow').textContent=s.current?`ตอนนี้: ${s.current.name}`:'';
+    render($('plist'),s.queue,key=>send({cmd:'remove',key}));$('pnow').textContent=s.current?`ตอนนี้: ${s.current.name}`:'';
   });
-  setInterval(()=>{if(!online())$('status').textContent='ยังไม่พบจอหลัก ตรวจว่าเปิดหน้าคาราโอเกะค้างไว้'},15000);
+  setInterval(()=>{if(!ended&&!online())$('status').textContent='ยังไม่พบจอหลัก ตรวจว่าเปิดหน้าคาราโอเกะค้างไว้'},15000);
   const send=m=>{if(!online()){$('msg').textContent='ยังไม่ได้เชื่อมต่อทีวี';return false}net.publish(topic(room,'cmd'),JSON.stringify(m),{qos:1});return true};
   $('add').onclick=()=>{
     const name=$('name').value.trim(),id=videoId($('link').value);
@@ -190,6 +207,7 @@ function startPhone(){
     pending={name,id,rid:Math.random().toString(36).slice(2),at:Date.now()};
     $('add').disabled=true;$('add').textContent='กำลังส่ง…';$('msg').textContent='';push();
   };
+  $('pend').onclick=()=>{if(confirm('จบปาร์ตี้และล้างคิวของทุกคน?'))send({cmd:'end'})};
   document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>send({cmd:b.dataset.cmd}));
 }
 if(/^https?:$/.test(location.protocol))room?startPhone():startTV();
