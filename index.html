@@ -16,6 +16,8 @@ button{background:var(--pink);color:#1d0f3a;font-weight:600;cursor:pointer}
 button.alt{background:none;color:var(--ink);border-color:var(--sky)}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .hide{display:none!important}
+#tv.big{grid-template-columns:1fr;padding:8px}#tv.big aside{display:none}#tv.big #now{font-size:20px;padding-top:6px}
+#size{position:fixed;left:14px;top:14px;z-index:3;opacity:.6}
 ol{list-style:none;padding:0}
 li{display:flex;gap:12px;align-items:center;background:var(--panel);border-radius:14px;padding:8px;margin-bottom:8px}
 li img{width:80px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
@@ -44,7 +46,7 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0}
 
 <main id="tv" class="hide">
   <div id="start"><h1>คิวไมค์</h1><p>สแกน วางลิงก์ แล้วร้องได้เลย</p><button id="go">เริ่มปาร์ตี้</button></div>
-  <section id="stage"><div id="screen"><div id="player"></div></div><h2 id="now">สแกน QR เพื่อจองเพลงแรก</h2></section>
+  <button id="size">ขยาย / ย่อ</button><section id="stage"><div id="screen"><div id="player"></div></div><h2 id="now">สแกน QR เพื่อจองเพลงแรก</h2></section>
   <aside><input id="hlink" placeholder="วางลิงก์ YouTube แล้วกด Enter" aria-label="ลิงก์ YouTube"><h2>คิวต่อไป</h2><ol id="list"></ol><div id="ticket"><div id="qr"></div><b>สแกนเพื่อจองเพลง</b><div id="code"></div></div></aside>
 </main>
 
@@ -55,6 +57,7 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0}
   <input id="link" placeholder="วางลิงก์ YouTube ที่นี่" inputmode="url" aria-label="ลิงก์ YouTube">
   <button id="add">เข้าคิว</button>
   <p id="msg" role="status"></p>
+  <button class="alt" data-cmd="big">ขยาย / ย่อจอทีวี</button>
   <div class="row"><button class="alt" data-cmd="pause">เล่น / หยุด</button><button class="alt" data-cmd="restart">ร้องใหม่</button><button class="alt" data-cmd="skip">ข้ามเพลง</button></div>
   <h2 id="pnow"></h2>
   <ol id="plist"></ol>
@@ -89,10 +92,11 @@ function startTV(){
   const code=saved.code||Math.random().toString(36).slice(2,8);
   let queue=saved.queue||[],current=saved.current||null,player,ready=false;
   const net=mqtt.connect(BROKER);
-  const state=()=>({queue,current});
+  const done=[];let drawn='';
+  const state=()=>({queue,current,done});
   function sync(){
     save('kiw-state',{code,queue,current});
-    render($('list'),queue,remove);
+    const k=JSON.stringify(queue);if(k!==drawn){drawn=k;render($('list'),queue,remove)}
     $('now').textContent=current?`${current.name} กำลังร้อง: ${current.title}`:'สแกน QR เพื่อจองเพลงแรก';
     net.publish(topic(code,'state'),JSON.stringify(state()));
   }
@@ -115,14 +119,21 @@ function startTV(){
     if(!m)return;
     if(m.cmd==='hello')return sync();
     if(m.cmd==='skip')return next();
+    if(m.cmd==='big')return $('tv').classList.toggle('big');
     if(m.cmd&&!ready)return;
     if(m.cmd==='pause')return player.getPlayerState()===1?player.pauseVideo():player.playVideo();
     if(m.cmd==='restart')return player.seekTo(0,true);
     if(!/^[\w-]{11}$/.test(m.id))return;
-    let title='เพลงจาก YouTube';
-    try{const r=await fetch('https://noembed.com/embed?url=https://www.youtube.com/watch?v='+m.id);title=(await r.json()).title||title}catch{}
-    add({key:Date.now()+Math.random(),id:m.id,name:String(m.name).slice(0,20),title});
+    if(m.rid){if(done.includes(m.rid))return sync();done.push(m.rid);if(done.length>30)done.shift()}
+    // เข้าคิวทันที แล้วค่อยตามชื่อเพลงทีหลัง
+    const song={key:Date.now()+Math.random(),id:m.id,name:String(m.name).slice(0,20),title:'เพลงจาก YouTube'};
+    add(song);
+    try{const res=await fetch('https://noembed.com/embed?url=https://www.youtube.com/watch?v='+m.id);song.title=(await res.json()).title||song.title;sync()}catch{}
   }
+  if(current||queue.length)$('go').textContent='เล่นต่อ';
+  // จำตำแหน่งเพลงไว้ เผื่อต้องรีเฟรช
+  setInterval(()=>{if(!ready||!current)return;const t=Math.floor(player.getCurrentTime()||0);if(t>0){current.at=t;save('kiw-state',{code,queue,current})}},3000);
+  $('size').onclick=()=>$('tv').classList.toggle('big');
   $('hlink').onkeydown=e=>{
     if(e.key!=='Enter')return;
     const id=videoId(e.target.value);
@@ -137,11 +148,10 @@ function startTV(){
   $('code').textContent='รหัสห้อง '+code;
   $('go').onclick=()=>{
     $('start').classList.add('hide');
-    document.documentElement.requestFullscreen?.().catch(()=>{});
     window.onYouTubeIframeAPIReady=()=>{player=new YT.Player('player',{
-      playerVars:{playsinline:1,rel:0},
+      playerVars:{playsinline:1,rel:0,fs:0},
       events:{
-        onReady:()=>{ready=true;if(current)player.loadVideoById(current.id);else next()},
+        onReady:()=>{ready=true;if(current)player.loadVideoById(current.id,current.at||0);else next()},
         onStateChange:e=>{if(e.data===0)next()},
         onError:()=>{$('now').textContent='คลิปนี้เล่นบนเว็บอื่นไม่ได้ กำลังข้าม…';setTimeout(next,3000)}
       }})};
@@ -157,10 +167,17 @@ function startPhone(){
   const net=mqtt.connect(BROKER);
   let seen=0;
   const online=()=>net.connected&&Date.now()-seen<15000;
-  net.on('connect',()=>net.subscribe(topic(room,'state'),()=>net.publish(topic(room,'cmd'),'{"cmd":"hello"}')));
+  let pending=null;
+  const push=()=>{if(pending&&net.connected)net.publish(topic(room,'cmd'),JSON.stringify(pending))};
+  const finish=text=>{pending=null;$('add').disabled=false;$('add').textContent='เข้าคิว';$('msg').textContent=text};
+  setInterval(()=>{if(!pending)return;if(Date.now()-pending.at>30000)finish('ส่งไม่สำเร็จ ตรวจว่าจอหลักยังเปิดอยู่ แล้วกดอีกครั้ง');else push()},2000);
+  // กลับมาจากแอป YouTube แล้วต่อใหม่ทันที
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!net.connected)net.reconnect();else push()}});
+  net.on('connect',()=>net.subscribe(topic(room,'state'),()=>net.publish(topic(room,'cmd'),'{"cmd":"hello"}',{},push)));
   net.on('message',(t,b)=>{
     const s=parse(b);if(!s)return;
     seen=Date.now();$('status').textContent='เชื่อมต่อทีวีแล้ว';
+    if(pending&&s.done?.includes(pending.rid)){$('link').value='';finish('เข้าคิวแล้ว')}
     render($('plist'),s.queue);$('pnow').textContent=s.current?`ตอนนี้: ${s.current.name}`:'';
   });
   setInterval(()=>{if(!online())$('status').textContent='ยังไม่พบจอหลัก ตรวจว่าเปิดหน้าคาราโอเกะค้างไว้'},15000);
@@ -169,7 +186,9 @@ function startPhone(){
     const name=$('name').value.trim(),id=videoId($('link').value);
     if(!name)return $('msg').textContent='ใส่ชื่อเล่นก่อน';
     if(!id)return $('msg').textContent='ลิงก์ไม่ถูกต้อง กด "แชร์" แล้ว "คัดลอกลิงก์" ใน YouTube';
-    if(send({name,id})){save('kiw-name',name);$('link').value='';$('msg').textContent='เข้าคิวแล้ว'}
+    save('kiw-name',name);
+    pending={name,id,rid:Math.random().toString(36).slice(2),at:Date.now()};
+    $('add').disabled=true;$('add').textContent='กำลังส่ง…';$('msg').textContent='';push();
   };
   document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>send({cmd:b.dataset.cmd}));
 }
