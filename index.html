@@ -18,8 +18,8 @@ button.alt{background:none;color:var(--ink);border-color:var(--sky)}
 .hide{display:none!important}
 #tv.big{grid-template-columns:1fr;padding:8px}#tv.big aside{display:none}#tv.big #now{font-size:20px;padding-top:6px}
 ol{list-style:none;padding:0}
-li{display:flex;gap:12px;align-items:center;background:var(--panel);border-radius:14px;padding:8px;margin-bottom:8px}
-li img{width:80px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+li{display:flex;align-items:center;background:var(--panel);border-radius:14px;padding:8px;margin-bottom:8px}
+li img{margin-right:12px;width:80px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
 li div{min-width:0;flex:1;font-size:15px}
 li b{display:block;color:var(--gold)}
 li span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -29,11 +29,11 @@ li button{padding:4px 10px}
 #screen{flex:1;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 0 0 3px var(--pink),0 0 50px #ff4fa366}
 #screen iframe,#player{width:100%;height:100%}
 #now{font-size:28px;padding-top:14px;color:var(--gold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-aside{display:flex;flex-direction:column;gap:12px;min-height:0}
+aside{display:flex;flex-direction:column;min-height:0}aside>*{margin-bottom:12px;flex-shrink:0}aside>#list{flex-shrink:1;min-height:0}
 #list{overflow:auto;flex:1}
 #ticket{background:var(--ink);color:#1d0f3a;border-radius:20px;border-top:6px dashed var(--pink);padding:14px;text-align:center}
 #qr img,#qr canvas{margin:auto;width:160px!important;height:160px!important}
-#start{position:fixed;inset:0;background:var(--bg);display:grid;place-content:center;gap:20px;text-align:center;z-index:5;padding:24px}
+#start{position:fixed;top:0;right:0;bottom:0;left:0;background:var(--bg);display:grid;place-content:center;gap:20px;text-align:center;z-index:5;padding:24px}
 #start h1{font-size:clamp(40px,8vw,96px);text-shadow:0 0 30px var(--pink)}
 #start button{font-size:26px;background:var(--gold)}
 #phone{width:100%;max-width:480px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
@@ -76,13 +76,14 @@ const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const videoId=t=>(t.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/)||[])[1];
 
 function render(el,queue,onRemove){
-  el.replaceChildren(...queue.map(s=>{
+  el.textContent='';
+  queue.forEach(s=>{
     const li=document.createElement('li'),img=new Image(),d=document.createElement('div'),b=document.createElement('b'),t=document.createElement('span');
     img.src=`https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`;img.alt='';
     b.textContent=s.name;t.textContent=s.title;d.append(b,t);li.append(img,d);
     if(onRemove){const x=document.createElement('button');x.className='alt';x.textContent='ลบ';x.onclick=()=>onRemove(s.key);li.append(x)}
-    return li;
-  }));
+    el.appendChild(li);
+  });
 }
 
 /* ---------- จอทีวี ---------- */
@@ -190,7 +191,7 @@ function startPhone(){
   net.on('connect',()=>net.subscribe(topic(room,'state'),()=>net.publish(topic(room,'cmd'),'{"cmd":"hello"}',{},push)));
   net.on('message',(t,b)=>{
     const s=parse(b);if(!s)return;
-    if(s.ended){ended=true;net.end();$('plist').replaceChildren();$('pnow').textContent='';$('status').textContent='ปาร์ตี้จบแล้ว สแกน QR ใหม่เพื่อเข้าร่วม';return}
+    if(s.ended){ended=true;net.end();$('plist').textContent='';$('pnow').textContent='';$('status').textContent='ปาร์ตี้จบแล้ว สแกน QR ใหม่เพื่อเข้าร่วม';return}
     seen=Date.now();$('status').textContent='เชื่อมต่อทีวีแล้ว';
     if(pending&&s.done?.includes(pending.rid)){$('link').value='';finish('เข้าคิวแล้ว')}
     render($('plist'),s.queue,key=>send({cmd:'remove',key}));$('pnow').textContent=s.current?`ตอนนี้: ${s.current.name}`:'';
